@@ -1,7 +1,7 @@
 ---
 title: Processes
+published_date: 2026-12-03T18:39:14+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: What a BEAM process is (not an operating system process), what one costs, and how the schedulers share thousands of them out
 ---
 

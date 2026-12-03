@@ -1,7 +1,7 @@
 ---
 title: Other machines
+published_date: 2026-12-03T18:39:18+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: A BEAM can connect to other BEAMs, and a send to a process on another machine looks just like a local one. What changes is what can go wrong, and what a monitor can and can't tell you when it does.
 ---
 

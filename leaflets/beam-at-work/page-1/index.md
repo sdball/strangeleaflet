@@ -1,7 +1,7 @@
 ---
 title: Taking turns
+published_date: 2026-12-03T18:39:13+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: How Elixir runs code, and why one busy loop can't stop everything else
 ---
 

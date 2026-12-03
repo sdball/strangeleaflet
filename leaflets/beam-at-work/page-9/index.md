@@ -1,7 +1,7 @@
 ---
 title: What Node needs to match the BEAM
+published_date: 2026-12-03T18:39:21+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: The busy loop and the ticker one last time, with what it takes to make Node's ticker behave like the BEAM's. A steady interval of your own, a worker thread for the busy loop, and the whole leaflet side by side, the BEAM against what Node needs to match it.
 ---
 

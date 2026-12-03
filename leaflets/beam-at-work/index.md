@@ -1,7 +1,6 @@
 ---
 title: The BEAM at Work
 tags: elixir, beam, nodejs
-publish: false
 meta_description: How the Erlang VM runs Elixir, one page at a time, with the machinery on screen and Node.js beside it for contrast.
 ---
 

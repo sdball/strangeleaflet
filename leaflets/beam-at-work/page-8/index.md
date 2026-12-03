@@ -1,7 +1,7 @@
 ---
 title: The BEAM's tradeoffs
+published_date: 2026-12-03T18:39:20+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: Where the BEAM doesn't help. Native code it calls can hold a scheduler the way a busy loop holds Node's thread, a huge heap is slow to collect, and a mailbox has no limit.
 ---
 

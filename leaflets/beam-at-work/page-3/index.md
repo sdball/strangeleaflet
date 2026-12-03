@@ -1,7 +1,7 @@
 ---
 title: Garbage Collection
+published_date: 2026-12-03T18:39:15+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: Every BEAM process has its own heap and collects its own garbage, so a collection only ever pauses the one process that needed it
 ---
 

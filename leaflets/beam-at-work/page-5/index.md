@@ -1,7 +1,7 @@
 ---
 title: When a process dies
+published_date: 2026-12-03T18:39:17+00:00
 tags: elixir, beam, nodejs
-publish: false
 meta_description: A BEAM process that crashes takes nothing else down with it, unless it was told to. Links, trapping exits, and monitors, and the restarter they add up to.
 ---
 
