@@ -417,8 +417,16 @@ document.head.insertAdjacentHTML("beforeend", `<style>
     font-size: .85rem;
     padding: .3rem .5rem;
   }
+  /* What a button does, over the message it sends */
+  beam-nodes .actions button:has(code) {
+    display: grid;
+    justify-items: center;
+    gap: .05rem;
+    line-height: 1.25;
+  }
   beam-nodes .actions code {
-    font-size: .8rem;
+    font-size: .78rem;
+    color: var(--muted);
   }
   /* The connection: a track from a (left) to b (right) */
   beam-nodes .connection {
@@ -652,7 +660,7 @@ customElements.define("beam-nodes", class extends HTMLElement {
         <fieldset class="choices" data-setting="tickTime"><legend>Net tick time</legend>${radios("tick", TICK_TIMES, 4000, (ms) => `${ms / 1000} s`)}</fieldset>
         <fieldset class="choices" data-setting="speed"><legend>Speed</legend>${radios("speed", Object.keys(SPEEDS), "1×")}</fieldset>
       </div>
-      <p class="note">A simulation of down.exs. Messages take 120 ms to cross here, so you can see them; in nodes.exs a round trip between two nodes took 27 µs. Changing the net tick time starts it again.</p>
+      <p class="note">A simulation of down.exs. The counter adds 1 for each <code>{:add, 1}</code>, and answers <code>{:get, self()}</code> by sending <code>{:count, n}</code> back to a's mailbox. Messages take 120 ms to cross here, so you can see them; in nodes.exs a round trip between two nodes took 27 µs. Changing the net tick time starts it again.</p>
       <div class="stage">
         <div class="node node-a">
           <span class="name">a@MacBookAir</span>
@@ -661,9 +669,9 @@ customElements.define("beam-nodes", class extends HTMLElement {
           <span class="line">checks with nothing <span class="pips" aria-hidden="true"><span></span><span></span><span></span><span></span></span><span class="sr missed-a"></span></span>
           <span class="line">monitor on the counter: <output class="monitor"></output></span>
           <div class="actions">
-            <button type="button" data-do="add">send <code>{:add, 1}</code></button>
-            <button type="button" data-do="get">send <code>{:get, self()}</code></button>
-            <button type="button" data-do="monitor"><code>Process.monitor</code></button>
+            <button type="button" data-do="add"><span>Add 1</span> <code>{:add, 1}</code></button>
+            <button type="button" data-do="get"><span>Ask for the count</span> <code>{:get, self()}</code></button>
+            <button type="button" data-do="monitor"><span>Watch the counter</span> <code>Process.monitor</code></button>
           </div>
         </div>
         <div class="node node-b">
@@ -691,8 +699,8 @@ customElements.define("beam-nodes", class extends HTMLElement {
       <p class="lost">Lost on the way, which a has no way of knowing: <output></output></p>
       <p class="key" aria-hidden="true">
         <span><span class="dot add"></span><code>{:add, 1}</code></span>
-        <span><span class="dot get"></span><code>{:get, self()}</code> or a monitor</span>
-        <span class="ba"><span class="dot reply"></span>the counter's reply</span>
+        <span><span class="dot get"></span><code>{:get, self()}</code>, asking for the count, or a monitor</span>
+        <span class="ba"><span class="dot reply"></span>the counter's reply, <code>{:count, n}</code></span>
         <span><span class="dot tick"></span>a tick</span>
       </p>`;
 

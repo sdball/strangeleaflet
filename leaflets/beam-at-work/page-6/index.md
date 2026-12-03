@@ -29,7 +29,28 @@ A BEAM that can connect to others is a *node*: a running BEAM that has been give
 
 Two things on each machine make the connection work. A small program called epmd, the Erlang Port Mapper Daemon, which every node starts if it isn't already running, keeps track of which port each node on that machine is listening on, so `b@MacBookAir` can be found by name. And each node has a *cookie*, a shared secret. Two nodes connect only if their cookies match. Unless you set one, a node reads its cookie from a file in your home directory, and makes the file if it isn't there, so nodes started by the same user on the same machine can always connect.
 
-This script runs as node `a`, and starts two more nodes, `b` and `c`, with `:peer`, a module in Erlang's standard library for starting nodes and controlling them. Each node is a separate operating system process. It starts a counter on `a` and one on `b`, and talks to both the same way ([nodes.exs](nodes.exs)):
+The examples on this page keep a count on another node with a counter, a process that holds a number and answers messages about it:
+
+```elixir
+defmodule Counter do
+  def loop(n) do
+    receive do
+      {:add, k} ->
+        loop(n + k)
+
+      {:get, from} ->
+        send(from, {:count, n})
+        loop(n)
+    end
+  end
+end
+```
+
+`{:add, k}` adds `k` to the count. `{:get, from}` asks for the count, and the counter answers by sending `{:count, n}` to the pid `from`. A process asking for the count puts its own pid in the message with `self()`, so `send(counter, {:get, self()})` gets `{:count, n}` back in the asker's own mailbox.
+
+[nodes.exs](nodes.exs) runs as node `a`, and starts two more nodes, `b` and `c`, with `:peer`, a module in Erlang's standard library for starting nodes and controlling them. Each node is a separate operating system process. It starts a counter on `a` and one on `b`, and talks to both the same way. Here's how two nodes connect, and what nodes.exs does once they have:
+
+<node-scenes>
 
 ```elixir
 {:module, Counter, beam, _} =
@@ -100,8 +121,6 @@ for counter <- [here, there] do
 end
 ```
 
-Nodes send each other data, not code. `Counter` is defined in this script, so only node `a` has it, and a process started on `b` to run `Counter.loop` would fail there. `defmodule` returns the compiled module, and `start_node` loads it on each new node with `:erpc.call`, which runs a function on another node and returns its result. In Elixir's guide each node is started from the same project, so they all have the code already.
-
 ```text
 $ elixir --sname a nodes.exs
 this is a@MacBookAir, connected to []
@@ -120,23 +139,37 @@ there and back to a@MacBookAir: 2.1 µs on average
 there and back to b@MacBookAir: 26.9 µs on average
 ```
 
+*The live version of this needs JavaScript. In it, six scenes play on a loop: two nodes connecting, and what nodes.exs does with them, with its messages travelling between the nodes.*
+
+</node-scenes>
+
+<script type="module" src="node-scenes.js"></script>
+
 ## A pid that's somewhere else
 
-`Node.spawn(b, Counter, :loop, [0])` is `spawn` with a node in front, and it returns a pid like any other. The only sign that it's somewhere else is the first number: `0` for a process on this node, something else for a process on another. Everything after that is the same code. The `for` loop sends to both counters and gets the same answers back, without knowing or caring which one is on `b`.
+The counter on `b` is started with `Node.spawn(b, Counter, :loop, [0])`, which is `spawn` with a node in front, and it returns a pid like any other. The only sign that it's somewhere else is the first number: `0` for a process on this node, something else for a process on another. Everything after that is the same code. nodes.exs sends both counters `{:add, 5}`, `{:add, 2}`, and `{:get, self()}`, and gets `{:count, 7}` back from each, without knowing or caring which one is on `b`.
 
 Registered names are the exception. The script registers the counter on `b` as `:counter`, so it can be sent to by that name instead of its pid, but a name is only known on the node it was registered on, so to send to a name on another node you send to the name and the node together, as `{:counter, b}`.
 
-The `hello` line was printed by a process running on `b`, but it came out here, in `a`'s terminal. A process sends its output to its *group leader*, and "When a new process is spawned, it gets the same group leader as the spawning process." A process spawned from `a` onto `b` keeps `a`'s, so its output comes home.
+The line `hello from a process on b@MacBookAir` was printed by a process running on `b`, but it came out in `a`'s terminal. A process sends its output to its *group leader*, and "When a new process is spawned, it gets the same group leader as the spawning process." A process spawned from `a` onto `b` keeps `a`'s, so its output comes home.
 
 When `c` started, it connected to `a`, and then to `b` by itself. Erlang's docs: "Connections are by default transitive. If a node A connects to node B, and node B has a connection to node C, then node A also tries to connect to node C." Every node ends up connected to every other one.
 
-The last two lines are where the transparency stops. A message to a process on the same node is copied from one process's memory to the other's. A message to a process on another node is encoded into bytes, sent over a TCP connection, and decoded on the other side, and the reply goes back the same way. There and back took 2 µs on one node, and 27 µs between two nodes on the same machine. Between two machines the network adds its own time on top.
+Nodes send each other data, not code. A process on `b` can only run `Counter.loop` if `Counter` is loaded on `b`. nodes.exs defines `Counter` itself, so it loads the module onto each node it starts. In a project, every node is started from the same code, so they all have it already.
+
+The round trips are where the transparency stops. A message to a process on the same node is copied from one process's memory to the other's. A message to a process on another node is encoded into bytes, sent over a TCP connection, and decoded on the other side, and the reply goes back the same way. There and back took 2 µs on one node, and 27 µs between two nodes on the same machine. Between two machines the network adds its own time on top.
 
 ## When a node goes away
 
 Inside one BEAM, a monitor only ever tells you one thing: the process has stopped, and here's why. Across nodes there's another reason a `:DOWN` message can carry. The docs list it with the others: "`noconnection` (no connection to the node where the monitored process resides)." Links get it too. A link to a process on another node sends an exit signal with the reason `:noconnection` if "the connection between linked processes on different nodes is lost or cannot be established".
 
-The connection can go in different ways, and this script tries three of them on a counter on node `b`. It watches the counter with a monitor, and watches node `b` itself with `:net_kernel.monitor_nodes(true)`, which sends a `{:nodedown, node}` message whenever a connection to a node is lost and a `{:nodeup, node}` message whenever one is made. `listen.(ms)` prints every message that arrives in the next `ms` milliseconds ([down.exs](down.exs)):
+The connection can go in different ways, and [down.exs](down.exs) tries three of them on a counter on node `b`. The script's process watches the counter with a monitor, `Process.monitor(counter)`, and watches node `b` itself with `:net_kernel.monitor_nodes(true)`, which sends it a `{:nodedown, node}` message whenever a connection to a node is lost and a `{:nodeup, node}` message whenever one is made.
+
+To stop `b` answering, the script pauses `b`'s operating system process with `kill -STOP`, which stops it where it is, without telling it, and later lets it carry on with `kill -CONT`. To a node on another machine, a paused one looks just like a machine that has hung, or a network cable that's been pulled: no messages, no errors, nothing. The script runs with the *net tick time* at 4 seconds instead of the default 60, for reasons the second scene makes clear. Here's what the script's process gets in each:
+
+<node-scenes scenes="down">
+
+`listen.(ms)` prints every message that arrives in the next `ms` milliseconds:
 
 ```elixir
 b = start_node.(:b)
@@ -174,7 +207,7 @@ send(counter, {:get, self()})
 listen.(3_000)
 ```
 
-`start_node` is the one from nodes.exs with one change: `:peer` controls `b` over a connection of its own, so `b` keeps running when `a` disconnects from it. `kill -STOP` pauses an operating system process where it is, without telling it, and `kill -CONT` lets it carry on. To a node on another machine, a paused process looks just like a machine that has hung, or a network cable that's been pulled: no messages, no errors, nothing. The script runs with the *net tick time* at 4 seconds instead of the default 60, for reasons the output will make clear:
+`start_node` is the one from nodes.exs with one change: `:peer` controls `b` over a connection of its own, so `b` keeps running when `a` disconnects from it.
 
 ```text
 $ elixir --sname a --erl "-kernel net_ticktime 4" down.exs
@@ -210,13 +243,17 @@ b halts
 13182 ms  waited 3 s
 ```
 
-**The connection closes.** The monitor said `:noconnection`, but nothing had happened to the counter. When the script sent it `{:get, self()}`, `a` connected to `b` again by itself (nodes connect "when a message is to be sent to that node"), and the counter answered: still running, still at 5. The monitor was gone, though: a monitor "is triggered only once, after that it is removed".
+*The live version of this needs JavaScript. In it, the three runs play on a loop, with the messages and ticks travelling between the nodes and the script's mailbox under them.*
+
+</node-scenes>
+
+**The connection closes.** The monitor said `:noconnection`, but nothing had happened to the counter. When the script asked it for its count, `a` connected to `b` again by itself (nodes connect "when a message is to be sent to that node"), and the counter answered: still running, still at 5. The monitor was gone, though: a monitor "is triggered only once, after that it is removed".
 
 **`b` stops answering.** For 4.7 seconds, nothing. A paused process doesn't close its connections, so as far as `a` could see, `b` was just quiet. What ended it was the net tick time. Nodes send each other a small *tick* on any connection that has been quiet for a while, and a node that hasn't been heard from, with ticks or anything else, for about the net tick time is taken to be down: "the actual time `T` a node have been unresponsive when detected may vary" between three quarters and five quarters of it. 4 seconds here gave 4.7. The default of 60 seconds gives between 45 and 75. Then the monitor said `:noconnection` and `a` logged an error.
 
 But `b` wasn't down. Once it carried on, the counter answered with 7: both `{:add, 1}` messages, sent while `b` was paused, had arrived, after `a` had given up on it. They could just as easily have been lost. The docs: "When communicating over the distribution, signals can be lost if the distribution channel goes down." All `a` can know is that it doesn't know.
 
-**`b` halts.** This time the `:DOWN` message came at once. When a node's operating system process ends, the operating system closes its connections, and the other end sees that right away: "Normally, a terminating node is detected immediately by the transport protocol (like TCP/IP)." And the last `{:get, self()}` went nowhere, without an error. Sending to a pid never fails, even if there's nothing there to receive it.
+**`b` halts.** This time the `:DOWN` message came at once. When a node's operating system process ends, the operating system closes its connections, and the other end sees that right away: "Normally, a terminating node is detected immediately by the transport protocol (like TCP/IP)." And the request for the count afterwards went nowhere, without an error. Sending to a pid never fails, even if there's nothing there to receive it.
 
 So across nodes, `:noconnection` doesn't mean the process has stopped. It means this node can't reach it. The docs for monitors: "If the connection to it is lost, we do not know if it still exists." The process may have stopped, or may be carrying on without us, and the messages sent around that time may or may not have got there. A process watching one on another node has to decide for itself what to do when it can't tell.
 
@@ -244,7 +281,11 @@ const server = createServer((socket) => {
 server.listen(0, () => console.log(server.address().port));
 ```
 
-And here's how the first process connects to it, logging everything that happens to the connection:
+The other process connects to the counter, sends it lines like `{ add: 1 }` and `{ get: true }`, and logs every event on its socket. It does what down.exs did, in Node: close the connection and open another, pause the counter's process and send it `{ add: 1 }` twice, let it continue, and then tell it to exit:
+
+<node-scenes scenes="node">
+
+Here's how it connects, logging everything that happens to the connection:
 
 ```js
 const open = async () => {
@@ -266,7 +307,7 @@ const open = async () => {
 const send = (socket, message) => socket.write(JSON.stringify(message) + "\n");
 ```
 
-The rest is down.exs again: close the connection and open another, pause the counter's process with `SIGSTOP` and send it `{ add: 1 }` twice, let it continue, and then tell it to exit:
+And the three runs:
 
 ```js
 const child = spawn(process.execPath, [import.meta.filename, "counter"]);
@@ -326,6 +367,10 @@ The counter's process exits
 13057 ms  waited 3 s
 ```
 
+*The live version of this needs JavaScript. In it, the three runs play on a loop, with the messages travelling over the socket and the socket's events under them.*
+
+</node-scenes>
+
 When the connection closed, and when the other process exited, Node said so at once, with a `close` event, just as the BEAM did. When the other process stopped answering, Node said nothing at all, for all 6 seconds, and would have gone on saying nothing. Node's docs: "By default `net.Socket` do not have a timeout." `socket.setTimeout()` adds one, and then the socket gets a `'timeout'` event after a quiet spell "but the connection will not be severed". Deciding how long is too long, and what to do then, is the program's job. Here that's a request timeout or a heartbeat of your own, the job the BEAM's ticks do for every connection.
 
 Everything else is the program's job too. The counter's address is a port, not a pid, and anything that wants to talk to it needs a connection, a way of splitting the stream into messages (lines, here), and a way of encoding them (JSON, which has no pids, no tuples, and no atoms). A request with a reply needs a way to match the two up, like the reference a BEAM process sends with its request. A library can take care of that, but it's one the program has to choose and wire in. The BEAM has it built in, for every process.
@@ -334,15 +379,15 @@ What neither can do is the hard part. A Node process whose socket goes quiet is 
 
 ## A closer look at down.exs
 
-Here's down.exs as a simulation. Node `a` has a monitor on a counter on node `b`, and the two nodes send each other ticks whenever they have nothing else to send. You can send to the counter, close the connection, pause `b`, or halt it, and see what `a`'s mailbox gets. Under that it shows something `a` can't see: how many messages were lost on the way.
+Here's down.exs as a simulation. Node `a` has a monitor on a counter on node `b`, and the two nodes send each other ticks whenever they have nothing else to send. You can add to the counter, ask it for its count, close the connection, pause `b`, or halt it, and see what `a`'s mailbox gets. Under that it shows something `a` can't see: how many messages were lost on the way.
 
 It waits at the start until you press Play. Then try these:
 
-1. Watch the ticks cross, one each way every second, a quarter of the net tick time. Send `{:add, 1}` a few times, then `{:get, self()}`. A node that has just sent something doesn't need to send a tick as well.
-2. Close the connection. `a` gets `:nodedown` and `:DOWN`, and `b`, still running, takes `a` to be down too. Send `{:get, self()}`: `a` connects again by itself, and the counter answers with the count it had.
-3. Press `Process.monitor` to watch the counter again, then pause `b` and send `{:add, 1}` twice. Each second `a` checks the connection and finds nothing new from `b`, and at the fourth check in a row it gives up on `b`. Then let `b` carry on: it reads both messages, and `{:get, self()}` shows them counted.
-4. Pause `b` again, wait for `a` to give up, and send `{:add, 1}`. `a` tries to connect, and gives up on that after 7 seconds. If `b` carries on before then, the message arrives. If not, it's lost, and nothing tells `a`.
-5. Halt `b`. `a` hears about it at once. Send `{:get, self()}`, and nothing comes back.
+1. Watch the ticks cross, one each way every second, a quarter of the net tick time. Add 1 a few times, then ask for the count: the counter's reply, `{:count, n}`, lands in `a`'s mailbox. A node that has just sent something doesn't need to send a tick as well.
+2. Close the connection. `a` gets `:nodedown` and `:DOWN`, and `b`, still running, takes `a` to be down too. Ask for the count: `a` connects again by itself, and the counter answers with the count it had.
+3. Watch the counter again, then pause `b` and add 1 twice. Each second `a` checks the connection and finds nothing new from `b`, and at the fourth check in a row it gives up on `b`. Then let `b` carry on: it reads both messages, and asking for the count shows them counted.
+4. Pause `b` again, wait for `a` to give up, and add 1. `a` tries to connect, and gives up on that after 7 seconds. If `b` carries on before then, the message arrives. If not, it's lost, and nothing tells `a`.
+5. Halt `b`. `a` hears about it at once. Ask for the count, and nothing comes back.
 6. Reset, set the net tick time to 60 s and the speed to 15×, and pause `b`. With the default net tick time, `a` takes about a minute to give up on it.
 
 <beam-nodes>
