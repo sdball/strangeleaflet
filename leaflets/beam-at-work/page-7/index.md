@@ -11,7 +11,7 @@ Here are three tickers, each keeping its count in memory, and a fourth process w
 
 <new-version>
 
-![The simulation after two deploys, side by side. On the BEAM side, loading the new code into the running system, the longest gap between ticks is none: each ticker's strip has ticks in version 1's colour, then version 2's after the first deploy line, then version 3's after the second, and each count is at 17. The waiter's line, in version 1's colour, ends in red at the second deploy, marked killed: Version 3 removed version 1. The waiter was still running it, so it was killed too. On the Node side, starting a new process, the longest gap between ticks is 220 ms: each strip has a gap after each deploy line, the counts are back at 3, and the waiter's line starts again after each one. The old process stopped, then the new one started: a gap, and every count back to 1.](new-version.webp)
+![The simulation after two deploys, side by side. On the BEAM side, loading the new code into the running system, the longest gap between ticks is none: each ticker's strip has ticks in version 1's colour, then version 2's after the first deploy line, then version 3's after the second, and each count is at 17. The waiter's line, in version 1's colour, ends in red at the second deploy, marked killed: The BEAM killed the waiter on purpose: it was still in version 1, and version 1 is gone. Above the strips: Only two versions fit, so loading version 3 removes version 1, and the BEAM kills any process still running it. That's by design: its code is gone. On the Node side, starting a new process, the longest gap between ticks is 215 ms: each strip has a gap after each deploy line, the counts are back at 3, and the waiter's line starts again after each one. The old process stopped, then the new one started: a gap, and every count back to 1.](new-version.webp)
 
 *The live version of this needs JavaScript. In it, you can deploy two new versions to the BEAM and to Node side by side, and have Node start the new process before stopping the old one.*
 
@@ -19,7 +19,7 @@ Here are three tickers, each keeping its count in memory, and a fourth process w
 
 <script type="module" src="new-version.js"></script>
 
-In Node, a new version is a new process. Stop the old one and start the new one, and the ticks stop for a moment and every count starts again from 1, because the counts were in the old process's memory. Start the new one first and the gap shrinks, but the counts still start again. In the BEAM, the new version was loaded into the running system. Each ticker finished the tick it was in, then carried on in the new code, still counting. Deploy a third version, though, and the waiter is killed. The rest of this page is about why, and why most Elixir teams deploy by restarting anyway.
+In Node, a new version is a new process. Stop the old one and start the new one, and the ticks stop for a moment and every count starts again from 1, because the counts were in the old process's memory. Start the new one first and the gap shrinks, but the counts still start again. In the BEAM, the new version was loaded into the running system. Each ticker finished the tick it was in, then carried on in the new code, still counting. Deploy a third version, though, and the BEAM kills the waiter, on purpose. The rest of this page is about why, and why most Elixir teams deploy by restarting anyway.
 
 ## Two versions of a module
 

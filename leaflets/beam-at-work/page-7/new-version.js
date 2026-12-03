@@ -170,6 +170,10 @@ document.head.insertAdjacentHTML("beforeend", `<style>
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  new-version .row.old .count {
+    color: var(--brass);
+    font-weight: 700;
+  }
   new-version .row.dead .count {
     color: var(--code-error);
     font-weight: 700;
@@ -236,7 +240,12 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 const SIDES = {
   beam: {
     title: "BEAM: load it into the running system",
-    notes: ["Three ticker processes and a waiter, one module's code."],
+    // One per deploy so far: what the BEAM is doing with the versions
+    notes: [
+      "Three tickers and a waiter, all running one module. Each tick, a ticker calls the module again; the waiter only waits.",
+      "A module can have two versions: version 2 is current, version 1 old. The tickers move to version 2 at their next call. The waiter stays in version 1.",
+      "Only two versions fit, so loading version 3 removes version 1, and the BEAM kills any process still running it. That's by design: its code is gone.",
+    ],
   },
   node: {
     title: "Node: start a new process",
@@ -430,7 +439,7 @@ customElements.define("new-version", class extends HTMLElement {
       const side = this[key];
       const notes = el.querySelectorAll(".side-note > span");
       notes.forEach((n, i) => {
-        const on = i === Math.min(notes.length - 1, this.first ? 1 : 0);
+        const on = i === Math.min(notes.length - 1, key === "beam" ? this.deploys.length : this.first ? 1 : 0);
         n.classList.toggle("on", on);
         n.setAttribute("aria-hidden", String(!on));
       });
@@ -455,8 +464,11 @@ customElements.define("new-version", class extends HTMLElement {
         const until = w.killedAt ?? t;
         parts += `<span class="wait-span" style="left:${x(Math.max(0, t - WINDOW))};width:${(((until - Math.max(0, t - WINDOW)) / WINDOW) * 100).toFixed(2)}%;background:${COLOURS[w.frame]}"></span>`;
         if (w.killedAt !== null) parts += `<span class="end" style="left:${x(w.killedAt)}"></span>`;
-        status = w.killedAt !== null ? "killed" : "waiting";
+        // Once a newer version is loaded, the waiter is in old code
+        const old = w.killedAt === null && w.frame < this.current;
+        status = w.killedAt !== null ? "killed" : old ? "old code" : "waiting";
         row.classList.toggle("dead", w.killedAt !== null);
+        row.classList.toggle("old", old);
       } else {
         // Each process's waiter, from its start until its process stops
         const starts = side.starts;
@@ -483,8 +495,8 @@ customElements.define("new-version", class extends HTMLElement {
         const killed = side.tickers.filter((tk) => tk.killedAt !== null).length;
         verdict = deployed === 1 ? "Each ticker finished the tick it was in, then ran version 2. No gap, and the counts carried on."
           : killed
-            ? `Version 3 removed version 1. The waiter and ${killed === 1 ? "a ticker" : `${killed} tickers`} were still running it, so they were killed too.`
-            : "Version 3 removed version 1. The waiter was still running it, so it was killed too.";
+            ? `Version 3 came before the tickers' next call, so ${killed === 1 ? "a ticker" : `${killed} tickers`} went with version 1 and the waiter.`
+            : "The BEAM killed the waiter on purpose: it was still in version 1, and version 1 is gone.";
       } else if (key === "node" && deployed) {
         verdict = this.first ? "The new process started before the old one stopped: a shorter gap, but every count back to 1."
           : "The old process stopped, then the new one started: a gap, and every count back to 1.";
