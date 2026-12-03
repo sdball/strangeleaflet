@@ -2,10 +2,10 @@
 title: The BEAM's tradeoffs
 tags: elixir, beam, nodejs
 publish: false
-meta_description: Where the BEAM doesn't help. Native code it calls can hold a scheduler the way a busy loop holds Node's thread, a huge heap is slow to collect, a mailbox has no limit, and what Node needs to match the rest.
+meta_description: Where the BEAM doesn't help. Native code it calls can hold a scheduler the way a busy loop holds Node's thread, a huge heap is slow to collect, and a mailbox has no limit.
 ---
 
-<!-- Draft, complete 2026-11-19 apart from review: the opener, native code, raw speed, one huge heap, what Node needs, and the slow consumer (moved from page 4). -->
+<!-- Draft, complete 2026-11-19 apart from review: the opener, native code, raw speed, one huge heap, and the slow consumer (moved from page 4). What Node needs to match the BEAM moved to page 9 on 2026-12-03. -->
 
 The BEAM does a lot that Node can't. This page is about where it can't help, starting with a CPU-bound busy loop written in C.
 
@@ -63,7 +63,9 @@ end
 # Fib.fib(44) or Fib.dirty_fib(44)
 ```
 
-It's `fib(44)` here, because in C `fib(40)` is over too quickly to see much. With one scheduler (`+S 1`), so the ticker and the busy loop have to share it:
+It's `fib(44)` here, because in C `fib(40)` is over too quickly to see much. With one scheduler (`+S 1`), so the ticker and the busy loop have to share it, here's the ticker with each of them:
+
+<tick-timeline beat="100" labels="Fib.fib(44), an ordinary NIF|Fib.dirty_fib(44), marked dirty">
 
 ```text
 $ elixir --erl "+S 1" nif.exs fib
@@ -100,10 +102,6 @@ $ elixir --erl "+S 1" nif.exs fib
 2820 ms  tick 28 (28 due)
 ```
 
-For two seconds, nothing: the same silence as Node's while its busy loop runs. Then the BEAM's difference shows up in a different way. Every tick that came due was delivered once the scheduler was free, all twenty of them in a millisecond, and the ticker went back to its beat. None were skipped, as they were in Node. They were just late.
-
-The same function, marked dirty:
-
 ```text
 $ elixir --erl "+S 1" nif.exs dirty_fib
    0 ms  schedulers online: 1, dirty CPU schedulers: 1
@@ -139,7 +137,13 @@ $ elixir --erl "+S 1" nif.exs dirty_fib
 2802 ms  tick 28 (28 due)
 ```
 
-Every tick on time. A dirty NIF runs on one of the dirty schedulers, extra threads the BEAM keeps for work like this, not on the scheduler that runs the ticker.
+</tick-timeline>
+
+<script type="module" src="../tick-timeline.js"></script>
+
+With the ordinary NIF, for two seconds, nothing: the same silence as Node's while its busy loop runs. Then the BEAM's difference shows up in a different way. Every tick that came due was delivered once the scheduler was free, all twenty-one of them in a millisecond, and the ticker went back to its beat. None were skipped, as they were in Node. They were just late.
+
+Marked dirty, every tick was on time. A dirty NIF runs on one of the dirty schedulers, extra threads the BEAM keeps for work like this, not on the scheduler that runs the ticker.
 
 More schedulers don't make the ordinary NIF safe. With all eight, in another run, the ticker still went quiet from the moment the NIF started at 351 ms until it returned at 2561 ms, and then printed tick 4 with 25 due. The dirty one, with eight, ticked on time throughout.
 
@@ -200,104 +204,9 @@ That's the trade: copying in and out, for data that's out of every collection. A
 
 For data that's read all the time and hardly ever changes, like configuration, there's `persistent_term`, which doesn't even copy on a read: "the term is **not** copied to the heap (as is the case with terms stored in ETS tables)". It pays on writes instead: "When a persistent term is updated or deleted, a global garbage collection pass is run to scan all processes for the deleted term".
 
-## What Node needs to match the BEAM
-
-Page 1 left Node's tickers with two problems. While the busy loop ran, they couldn't tick at all. And afterwards each was on a new beat, nine ticks behind for good, and every interval that came due during the busy loop was locked to that new beat from then on. Here's what it takes to fix both in Node ([fixed.mjs](fixed.mjs)).
-
-The second is the smaller job. `setInterval` counts each tick from when the last one ran. A steady interval counts from the start, and runs the ticks it missed:
-
-```javascript
-// Like setInterval, except that tick n is due at start + n * period, and a
-// tick that came due while the thread was busy runs late instead of not at all
-const steadyInterval = (period, onTick) => {
-  const start = performance.now();
-  let n = 0;
-  let timer;
-  const fire = () => {
-    while (start + (n + 1) * period <= performance.now()) onTick(++n);
-    timer = setTimeout(fire, start + (n + 1) * period - performance.now());
-  };
-  timer = setTimeout(fire, period);
-  return () => clearTimeout(timer);
-};
-```
-
-Here's a ticker every 100 ms with it, and the busy loop still on the main thread:
-
-```text
-$ node fixed.mjs main
- 101 ms  tick 1 (1 due)
- 200 ms  tick 2 (2 due)
- 300 ms  tick 3 (3 due)
- 351 ms  busy loop starts
-1346 ms  busy loop ends
-1347 ms  tick 4 (13 due)
-1347 ms  tick 5 (13 due)
-1347 ms  tick 6 (13 due)
-1347 ms  tick 7 (13 due)
-1347 ms  tick 8 (13 due)
-1347 ms  tick 9 (13 due)
-1347 ms  tick 10 (13 due)
-1347 ms  tick 11 (13 due)
-1347 ms  tick 12 (13 due)
-1347 ms  tick 13 (13 due)
-1401 ms  tick 14 (14 due)
-1500 ms  tick 15 (15 due)
-1600 ms  tick 16 (16 due)
-```
-
-Still nothing while the busy loop ran, but afterwards every tick that came due, and then back on the beat at 1401 ms. That's what the BEAM did with the ordinary NIF at the top of this page. And here are four intervals, each made steady: A, B, and D every 100 ms, starting 0, 40, and 90 ms in, and C every 150 ms, starting 20 ms in, with a short busy loop at 500 ms and a longer one at 1000 ms. With plain `setInterval`, each busy loop would lock the intervals that came due during it onto one beat:
-
-```text
-$ node fixed.mjs intervals
-busy loops: 501–588 ms, 1001–1411 ms
-A  103 201 302 402 588 601 702 802 901 1411 1411 1411 1411 1411 1503 1602 1702 1802 1902
-B  142 241 342 441 589 642 741 841 941 1412 1412 1412 1412 1441 1541 1641 1741 1841 1942
-D  191 292 391 491 591 692 792 891 991 1412 1412 1412 1412 1492 1591 1691 1791 1891 1991
-C  172 321 472 620 771 920 1412 1412 1412 1521 1670 1820 1971
-```
-
-Each one catches up after each busy loop, then goes back to its own beat: A on the hundreds, B forty past, D ninety past, and C every 150 ms. Nothing locks together.
-
-The first problem needs another thread. Here's the busy loop moved into a worker thread, which sends its result back as a message:
-
-```javascript
-if (!isMainThread) {
-  parentPort.postMessage(fib(workerData));
-} else {
-  // ...the steady ticker, and at 350 ms:
-  new Worker(new URL(import.meta.url), { workerData: 40 }).once("message", done);
-}
-```
-
-```text
-$ node fixed.mjs worker
- 101 ms  tick 1 (1 due)
- 200 ms  tick 2 (2 due)
- 301 ms  tick 3 (3 due)
- 351 ms  busy loop starts
- 400 ms  tick 4 (4 due)
- 500 ms  tick 5 (5 due)
- 600 ms  tick 6 (6 due)
- 700 ms  tick 7 (7 due)
- 800 ms  tick 8 (8 due)
- 900 ms  tick 9 (9 due)
-1000 ms  tick 10 (10 due)
-1100 ms  tick 11 (11 due)
-1200 ms  tick 12 (12 due)
-1300 ms  tick 13 (13 due)
-1396 ms  busy loop ends
-1400 ms  tick 14 (14 due)
-1501 ms  tick 15 (15 due)
-1600 ms  tick 16 (16 due)
-1700 ms  tick 17 (17 due)
-```
-
-Every tick on time. So Node can do it: a dozen lines of steady interval, and a worker for the busy loop. What that asks of the programmer is a list of things to get right. Knowing the problem exists. Knowing ahead of time which code is CPU-bound, since only that goes to a worker. And each worker's costs: about 9 MB, an entry point of its own, data copied in and out, and its errors and exits handled by hand. In the BEAM, every process is all of that already.
-
 ## When messages come in faster than they go out
 
-The BEAM has its own version of the busy-loop problem, though. It never skips a tick: a tick that comes due is a message, and it waits in the ticker's mailbox until the ticker gets to it. When there's more work than CPU for long enough, that's where the extra goes.
+The ordinary NIF's ticker showed something else about the BEAM: it never skips a tick. A tick that comes due is a message, and it waits in the ticker's mailbox until the ticker gets to it. When there's more work than CPU for long enough, that's where the extra goes, and that has a cost of its own.
 
 Nothing limits how many messages a mailbox can hold, and nothing slows a sender down when the receiver falls behind. Here's a producer sending 1,000 messages a second to a consumer that works on each one for 2 ms, so it can only handle 500 a second. Every second the producer reports how many it's sent, how many the consumer has handled, how many are waiting in the consumer's mailbox, and the consumer's size ([slow-consumer.exs](slow-consumer.exs)):
 
@@ -437,10 +346,10 @@ One message at a time is the simplest kind of backpressure. It also means the co
 ## Sources
 
 - The scripts and their runs: [fib_nif.c](fib_nif.c), [nif.exs](nif.exs), [speed.exs](speed.exs), and [speed.mjs](speed.mjs), run 2026-11-19 (the C compiled with Apple clang 17.0.0), and [slow-consumer.exs](slow-consumer.exs), [slow-worker.mjs](slow-worker.mjs), [queue-memory.exs](queue-memory.exs), and [queue-memory.mjs](queue-memory.mjs), run 2026-11-12, all on an Apple M1 (8 cores) with Elixir 1.19.5 on Erlang/OTP 28.4.2 (erts 16.3.1) and Node v25.9.0. The eight-scheduler runs of nif.exs: `elixir nif.exs fib` and `elixir nif.exs dirty_fib`, same machine and versions.
-- [big-data.exs](big-data.exs) and [fixed.mjs](fixed.mjs), run 2026-11-19, same machine and versions. big-data.exs ran four times in the heap, built in 702 to 761 ms with 657 to 707 ms of collecting (longest 139 to 144 ms), and three times in a table, built in 3931 to 4031 ms.
+- [big-data.exs](big-data.exs), run 2026-11-19, same machine and versions. big-data.exs ran four times in the heap, built in 702 to 761 ms with 657 to 707 ms of collecting (longest 139 to 144 ms), and three times in a table, built in 3931 to 4031 ms.
 - ETS storing "very large quantities of data", tables owned by and destroyed with the process that created them, "no automatic garbage collection for tables", and "every object insert and look-up operation results in a copy of the object": the [ets docs](https://www.erlang.org/doc/apps/stdlib/ets.html) ([ets.erl at OTP-28.4.2](https://github.com/erlang/otp/blob/OTP-28.4.2/lib/stdlib/src/ets.erl#L23-L82)). `:ets.info/2` and `memory` in words: the same docs.
 - `persistent_term` reads not copied to the heap, and a global garbage collection pass on update or delete: the [persistent_term docs](https://www.erlang.org/doc/apps/erts/persistent_term.html) ([persistent_term.erl at OTP-28.4.2](https://github.com/erlang/otp/blob/OTP-28.4.2/erts/preloaded/src/persistent_term.erl#L23-L64)).
-- A copying collector's cost "proportional to the amount of live data on the heap": page 3's sources. Page 1's drifting and locking intervals, and Node re-arming an interval from when its callback runs: page 1's sources. `Worker`, `workerData`, and `parentPort.postMessage`: Node's [worker_threads docs](https://nodejs.org/api/worker_threads.html).
+- A copying collector's cost "proportional to the amount of live data on the heap": page 3's sources. `parentPort.postMessage`: Node's [worker_threads docs](https://nodejs.org/api/worker_threads.html).
 - NIFs, the warning that the VM "_cannot_ provide the same services as provided when executing Erlang code, such as pre-emptive scheduling or memory protection", "A native function that crashes will crash the whole VM", returning "within 1 millisecond", dirty NIFs and dirty schedulers, and `ERL_NIF_DIRTY_JOB_CPU_BOUND`: the [erl_nif docs](https://www.erlang.org/doc/apps/erts/erl_nif.html) ([erl_nif.md at OTP-28.4.2](https://github.com/erlang/otp/blob/OTP-28.4.2/erts/doc/references/erl_nif.md), the warning at L36–L50, long-running and dirty NIFs at L389–L446). NIFs "called like any other functions without any difference to the caller": the same docs, L28–L32. Loading a NIF library: [`erlang:load_nif/2`](https://www.erlang.org/doc/apps/erts/erlang.html#load_nif/2). `crypto` loading its NIF library: `-on_load` and `erlang:load_nif/2` in [crypto.erl at OTP-28.4.2](https://github.com/erlang/otp/blob/OTP-28.4.2/lib/crypto/src/crypto.erl#L3712-L3748).
 - The steps of a send, messages waiting counted as live by the collector, and a backed-up receiver using more memory: *The BEAM Book*, [The Process of Sending a Message to a Process](https://blog.stenmans.org/theBeamBook/#_the_process_of_sending_a_message_to_a_process) and [Tuning Message Passing](https://blog.stenmans.org/theBeamBook/#_tuning_message_passing).
 - `message_queue_data`, `off_heap` keeping messages out of collections, and the recommendation for processes that may pile up messages: [`process_flag/2`](https://www.erlang.org/doc/apps/erts/erlang.html#process_flag_message_queue_data). `message_queue_len`: [`process_info/2`](https://www.erlang.org/doc/apps/erts/erlang.html#process_info/2).
