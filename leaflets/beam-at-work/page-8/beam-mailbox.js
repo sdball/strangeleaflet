@@ -9,11 +9,19 @@
 // about how long any message waits before the consumer gets to it. When the
 // producer outpaces the consumer it grows without limit; when the producer
 // waits for each reply it stays near zero. The consumer shows how busy it's
-// been over the last moment rather than each message's progress, which
-// would flicker at these speeds, and each end shows its rate: the producer
-// is sending and the consumer handling so many a second, counted over the last
-// WINDOW of simulated time. Waiting for replies doesn't raise the
-// consumer's rate; it brings the producer's down to match.
+// been rather than each message's progress, which would flicker at these
+// speeds, and each end shows its rate: the producer is sending and the
+// consumer handling so many a second. A rate comes from the gaps between
+// the last WINDOW's messages, so a steady stream reads steady from its
+// second message on, and busy is the handling rate times the time each
+// message takes. Waiting for replies doesn't raise the consumer's rate; it
+// brings the producer's down to match.
+//
+// The producer's "held back by replies" shows only while waiting for a reply
+// is what's stopping it sending: its next message is due and the reply
+// hasn't come. A producer that's waiting for each reply but gets it before
+// the next send is due (250 a second, 2 ms each) is never held back, and
+// flashing the state for every message would flicker.
 //
 // It's a simulation, not a replay, and both sides follow the same rules,
 // because in the runs on the page they behaved the same. What differs is
@@ -35,7 +43,7 @@ const WORKS = [1, 2, 4]; // ms the consumer spends on each message
 // Simulated milliseconds per real millisecond
 const SPEEDS = { "1/100": 0.01, "1/25": 0.04, "1/5": 0.2 };
 const STEP = 5; // simulated ms per press of Step
-const WINDOW = 400; // simulated ms the rates and the busy figure are measured over
+const WINDOW = 400; // simulated ms the rates and the producer being held back are measured over
 // Measured memory per waiting message: queue-memory.exs (the consumer's
 // process memory) and queue-memory.mjs (the Node process's RSS, 770 to 918
 // bytes over five sizes and two runs)
@@ -380,8 +388,9 @@ class Pair {
     this.head = 0; // the oldest waiting message's index in queue
     this.current = null; // { start, reply } while the consumer works
     this.awaiting = false;
-    this.busy = 0; // ms the consumer has spent working, in all
-    this.history = [[0, 0]]; // [t, busy] at the end of each advance, recent ones
+    this.lastRate = 1000;
+    this.held = 0; // ms the producer has spent waiting on a reply past its next send's due time, in all
+    this.history = [[0, 0]]; // [t, held] at the end of each advance, recent ones
     this.sends = []; // when each recent message was sent
     this.handles = []; // when each recent message was handled
     this.rebase();
@@ -399,12 +408,13 @@ class Pair {
   }
 
   advance(to, { rate, work, mode }) {
+    this.lastRate = rate;
     for (;;) {
       const send = this.awaiting ? Infinity : Math.max(this.t, this.base + (this.due * 1000) / rate);
       const finish = this.current ? this.current.start + work : Infinity;
       const next = Math.min(send, finish);
       if (next > to) break;
-      if (this.current) this.busy += next - this.t;
+      this.hold(next, rate);
       this.t = next;
       if (finish <= send) {
         if (this.current.reply) this.awaiting = false;
@@ -428,9 +438,9 @@ class Pair {
         }
       }
     }
-    if (this.current) this.busy += to - this.t;
+    this.hold(to, rate);
     this.t = to;
-    this.history.push([to, this.busy]);
+    this.history.push([to, this.held]);
     while (this.history.length > 2 && this.history[1][0] <= to - WINDOW) this.history.shift();
     for (const times of [this.sends, this.handles]) {
       const old = times.findIndex((at) => at > to - WINDOW);
@@ -438,10 +448,36 @@ class Pair {
     }
   }
 
-  // Messages a second over the last WINDOW, from the times in `times`
+  // Count the time from now to `until` that the producer spends waiting on
+  // a reply when its next message is already due
+  hold(until, rate) {
+    if (!this.awaiting) return;
+    const due = this.base + (this.due * 1000) / rate;
+    this.held += Math.max(0, until - Math.max(this.t, due));
+  }
+
+  // Whether waiting for a reply is holding the producer back: now, or for
+  // a tenth of the last WINDOW
+  get heldBack() {
+    if (this.awaiting && this.t >= this.base + (this.due * 1000) / this.lastRate) return true;
+    const [t0, held0] = this.history[0];
+    return this.t > t0 && (this.held - held0) / (this.t - t0) > 0.1;
+  }
+
+  // Messages a second, from the times in `times` (the last WINDOW's), or
+  // null until there's enough to tell. From the gaps between them, so a
+  // steady stream reads steady; but if it's gone quiet for longer than two
+  // of its gaps, it's slowing or stopped, and the count over the window
+  // says by how much.
   rate(times) {
+    const n = times.length;
     const span = Math.min(WINDOW, this.t);
-    return span ? (times.length * 1000) / span : 0;
+    if (!span) return null;
+    const counted = (n * 1000) / span;
+    if (n < 2) return span >= WINDOW / 2 ? counted : null;
+    const gap = (times[n - 1] - times[0]) / (n - 1);
+    if (gap <= 0) return null;
+    return this.t - times[n - 1] > 2 * gap ? counted : 1000 / gap;
   }
 
   // How long the oldest waiting message has waited
@@ -449,11 +485,6 @@ class Pair {
     return this.waiting ? this.t - this.queue[this.head].at : 0;
   }
 
-  // The share of the last moment the consumer spent working
-  get busyShare() {
-    const [t0, busy0] = this.history[0];
-    return this.t > t0 ? (this.busy - busy0) / (this.t - t0) : 0;
-  }
 
   // The oldest n waiting messages, oldest first
   oldest(n) {
@@ -476,7 +507,7 @@ customElements.define("beam-mailbox", class extends HTMLElement {
           <p class="side-note">${s.note}</p>
           <div class="flow" aria-hidden="true">
             <div class="end producer">
-              <span class="top"><span class="name">${s.producer}</span><span class="states"><span data-state="sending"></span><span data-state="waiting" class="alert">waiting for a reply</span></span></span>
+              <span class="top"><span class="name">${s.producer}</span><span class="states"><span data-state="sending"></span><span data-state="waiting" class="alert">held back by replies</span></span></span>
               <span>sending <output class="sends"></output> a second</span>
             </div>
             <div class="queue">
@@ -637,14 +668,17 @@ customElements.define("beam-mailbox", class extends HTMLElement {
       set(".waiting", number(pair.waiting));
       set(".memory", size(pair.waiting * s.bytes));
       set(".oldest", pair.waiting ? duration(pair.oldestAge) : "none");
-      set(".busy", `${Math.round(pair.busyShare * 100)}%`);
-      // To the nearest 10: a window can catch one message more or less
-      set(".sends", number(Math.round(pair.rate(pair.sends) / 10) * 10));
-      set(".handles", number(Math.round(pair.rate(pair.handles) / 10) * 10));
+      // To the nearest 10, and a dash until there are two messages to go by
+      const perSecond = (rate) => (rate === null ? "–" : number(Math.round(rate / 10) * 10 || 0));
+      const handles = pair.rate(pair.handles);
+      set(".sends", perSecond(pair.rate(pair.sends)));
+      set(".handles", perSecond(handles));
+      set(".busy", handles === null ? "–" : `${Math.round(Math.min(1, (handles * this.settings.work) / 1000) * 100)}%`);
 
+      const held = pair.heldBack;
       const state = (end, name) => el.querySelectorAll(`.${end} [data-state]`).forEach((span) => span.classList.toggle("on", span.dataset.state === name));
-      state("producer", pair.awaiting ? "waiting" : "sending");
-      el.querySelector(".producer").classList.toggle("held", pair.awaiting);
+      state("producer", held ? "waiting" : "sending");
+      el.querySelector(".producer").classList.toggle("held", held);
 
       // The oldest first, in reading order
       const chips = s.chips.children;
