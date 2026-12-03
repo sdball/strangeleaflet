@@ -23,7 +23,7 @@ What changes is what can go wrong. Here's a program on one machine keeping a cou
 
 When the connection closed, or b shut down, both runtimes knew at once. When b froze, the BEAM noticed the silence and gave up on b after a few seconds, and Node never noticed at all, not without a timeout that a's own code sets and acts on. With one, Node lands where the BEAM did: b is down, when it's only frozen. From a, a frozen b and a dead one sound the same. The rest of this page is about how nodes find each other, how a pid can point at another machine, and what a monitor can and can't tell you when the connection goes.
 
-## Nodes
+## BEAM Nodes
 
 A BEAM that can connect to others is a *node*: a running BEAM that has been given a name, like `a@MacBookAir`, a name and the machine it's on. `elixir --sname a script.exs` runs a script on a node named `a`.
 
@@ -222,7 +222,7 @@ So across nodes, `:noconnection` doesn't mean the process has stopped. It means 
 
 ## And in Node?
 
-Node doesn't have nodes, or a way to send to an object in another Node process, so here's the counter as a separate Node process with a TCP server, talking in lines of JSON. Here's the counter's side ([remote.mjs](remote.mjs)):
+Ironically Node doesn't have nodes, or a way to send to an object in another Node process, so here's the counter as a separate Node process with a TCP server, talking in lines of JSON. Here's the counter's side ([remote.mjs](remote.mjs)):
 
 ```js
 let count = 0;
