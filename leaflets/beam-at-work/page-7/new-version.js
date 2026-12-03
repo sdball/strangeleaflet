@@ -212,9 +212,6 @@ document.head.insertAdjacentHTML("beforeend", `<style>
     min-height: 4.9em;
     font-size: .95rem;
   }
-  new-version .verdict.bad {
-    color: var(--code-error);
-  }
   new-version .key {
     display: flex;
     flex-wrap: wrap;
@@ -485,14 +482,15 @@ customElements.define("new-version", class extends HTMLElement {
       if (key === "beam" && deployed) {
         const killed = side.tickers.filter((tk) => tk.killedAt !== null).length;
         verdict = deployed === 1 ? "Each ticker finished the tick it was in, then ran version 2. No gap, and the counts carried on."
-          : `Version 3 removed version 1, and killed the waiter${killed ? ` and ${killed === 1 ? "a ticker" : `${killed} tickers`}` : ""}, still in it.`;
+          : killed
+            ? `Version 3 removed version 1. The waiter and ${killed === 1 ? "a ticker" : `${killed} tickers`} were still running it, so they were killed too.`
+            : "Version 3 removed version 1. The waiter was still running it, so it was killed too.";
       } else if (key === "node" && deployed) {
         verdict = this.first ? "The new process started before the old one stopped: a shorter gap, but every count back to 1."
           : "The old process stopped, then the new one started: a gap, and every count back to 1.";
       }
       const v = el.querySelector(".verdict");
       this.set(v, verdict);
-      v.classList.toggle("bad", key === "beam" && this.beam.waiter.killedAt !== null);
     }
   }
 
