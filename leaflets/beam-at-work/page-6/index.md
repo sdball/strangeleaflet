@@ -7,7 +7,7 @@ meta_description: A BEAM can connect to other BEAMs, and a send to a process on 
 
 Everything on the pages so far happened inside one BEAM, and one BEAM is one operating system process on one machine. Page 5 ended there: if that process goes down, everything in it goes with it, and something outside has to start it again. Joe Armstrong's thesis on Erlang puts it plainly: "When we make a fault-tolerant system we need at least two physically separated computers. Using a single computer will not work, if it crashes, all is lost."
 
-So a BEAM can connect to other BEAMs, on the same machine or on others, and processes on one can send messages to processes on another. Erlang's docs: "Message passing between processes at different nodes, as well as links and monitors, are transparent when pids are used." `send`, `receive`, links, and monitors work across machines the way they work inside one.
+So a BEAM can connect to other BEAMs, on the same machine or on others, and processes on one can send messages to processes on another. Erlang's docs: "Message passing between processes at different nodes, as well as links and monitors, are transparent when pids are used." `send`, `receive`, links, and monitors work across machines the same way they work inside one.
 
 What changes is what can go wrong. Here's a program on one machine keeping a count on another, and then something happening to the other machine.
 
@@ -21,7 +21,7 @@ What changes is what can go wrong. Here's a program on one machine keeping a cou
 
 <script type="module" src="two-machines.js"></script>
 
-When the connection closed, or b shut down, both runtimes knew at once. When b froze, the BEAM noticed the silence and gave up on b after a few seconds, and Node never noticed at all, not without a timeout that a's own code sets and acts on. But look at what the BEAM concluded: that b was down, when it was only frozen. The rest of this page is about how nodes find each other, how a pid can point at another machine, and what a monitor can and can't tell you when the connection goes.
+When the connection closed, or b shut down, both runtimes knew at once. When b froze, the BEAM noticed the silence and gave up on b after a few seconds, and Node never noticed at all, not without a timeout that a's own code sets and acts on. With one, Node lands where the BEAM did: b is down, when it's only frozen. From a, a frozen b and a dead one sound the same. The rest of this page is about how nodes find each other, how a pid can point at another machine, and what a monitor can and can't tell you when the connection goes.
 
 ## Nodes
 

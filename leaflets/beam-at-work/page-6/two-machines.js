@@ -368,7 +368,7 @@ customElements.define("two-machines", class extends HTMLElement {
       } else if (what === "freeze") {
         if (knows) {
           verdict = key === "beam" ? `a heard nothing from b, not even a tick, and gave up on it after ${secs(found.beam - at)}. b is only frozen, but a can't tell.`
-            : `a's timeout went off after ${secs(NODE_TIMEOUT)} of quiet. What to do now is up to a's code.`;
+            : `a's timeout went off after ${secs(NODE_TIMEOUT)} of quiet. b is only frozen, but a can't tell. What to do now is up to a's code.`;
         } else {
           verdict = key === "beam" ? `b has gone quiet. a has heard nothing for ${secs(waited)}.`
             : `b has gone quiet, and nothing tells a. Nothing for ${secs(waited)}, and counting.`;
