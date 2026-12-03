@@ -7,7 +7,7 @@ meta_description: Where the BEAM doesn't help. Native code it calls can hold a s
 
 <!-- Draft, complete 2026-11-19 apart from review: the opener, native code, raw speed, one huge heap, what Node needs, and the slow consumer (moved from page 4). -->
 
-The BEAM does a lot that Node can't. This page is about where it doesn't help, starting with a CPU-bound busy loop written in C.
+The BEAM does a lot that Node can't. This page is about where it can't help, starting with a CPU-bound busy loop written in C.
 
 <native-code>
 
@@ -100,7 +100,7 @@ $ elixir --erl "+S 1" nif.exs fib
 2820 ms  tick 28 (28 due)
 ```
 
-For two seconds, nothing: the same silence as Node's while its busy loop runs. Then the BEAM's difference shows in a different way. Every tick that came due was delivered once the scheduler was free, all twenty of them in a millisecond, and the ticker went back to its beat. None were skipped, as they were in Node. They were just very late.
+For two seconds, nothing: the same silence as Node's while its busy loop runs. Then the BEAM's difference shows up in a different way. Every tick that came due was delivered once the scheduler was free, all twenty of them in a millisecond, and the ticker went back to its beat. None were skipped, as they were in Node. They were just late.
 
 The same function, marked dirty:
 
@@ -145,7 +145,7 @@ More schedulers don't make the ordinary NIF safe. With all eight, in another run
 
 The NIF docs are direct about all of this. They start with a warning: "The VM _cannot_ provide the same services as provided when executing Erlang code, such as pre-emptive scheduling or memory protection. If the native function does not behave well, the whole VM will misbehave." Then: "A native function that crashes will crash the whole VM", so a crash isn't contained to one process either. And a native function should "return to its caller within 1 millisecond". Work that can't be split up that small "is called a 'dirty NIF'", and runs "on a separate set of schedulers called dirty schedulers", which is what `ERL_NIF_DIRTY_JOB_CPU_BOUND` asks for.
 
-Most Elixir programmers never write a NIF, but they may well call one. Erlang's own `crypto` module, for one, loads a NIF library when it starts, and its functions are native code. Wherever there's a NIF, the BEAM's guarantees stop at its edge.
+Most Elixir programmers never write a NIF, but they may well call one. Erlang's own `crypto` module, for example, loads a NIF library when it starts, and its functions are native code. Wherever there's a NIF, the BEAM's guarantees stop at its edge.
 
 ## Raw speed
 
